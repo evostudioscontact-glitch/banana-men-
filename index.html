@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Çılgın Muzun Hiyerarşisi</title>
+   
+    <!-- Konfeti Patlatmamız için küçük bir hazır kütüphane -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.5.1/dist/confetti.browser.min.js"></script>
+
+    <style>
+        body {
+            background-color: #87CEEB; /* Buz Mavisi arka plan */
+            margin: 0;
+            overflow: in;
+            font-family: Arial, sans-serif;
+            height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            
+            /* ---- FARE ŞEKLİNİ BİÇAĞA ÇEVİRİYORUZ (emoji SVG trick) ----- */
+            cursor: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'  width='40' height='48' viewport='0 0 100 100' style='fill:black;font-size:24px;'><text y='50%'>🔪</text></svg>") 16 0, auto; 
+            
+            user-select: none; /* Metin seçilmeyi engeller, oyunu bozmasın diye */
+        }
+
+        /* --- KAR BİRİKİNTİLERİ TASARIMI --- */
+        .snow-top {
+            position: fixed;
+            top: -10px;
+            left: 0;
+            width: 100%;
+            height: 50px;
+            background: white;
+            border-radius: 50% / 100%;
+            box-shadow: 0px 10px 15px rgba(255,255,255,0.7);
+            z-index: 99;
+        }
+
+        .snow-corner-left {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 150px;
+            height: 150px;
+            background: white;
+            border-bottom-right-radius: 100%;
+            z-index: 100;
+        }
+
+        .snow-corner-right {
+           position: fixed;
+           top: 0;
+            right: 0;
+            width: 150px;
+            height: 150px;
+            background: white;
+            border-bottom-left-radius: 100%;
+            z-index: 100;
+        }
+
+        /* --- OYUN ALANI --- */
+        #game-area {
+            position: relative;
+            text-align: center;
+        }
+
+        #hero {
+            font-size: 150px;
+            cursor: inherit; /* Bıçak cursor devam etsin */
+            transition: transform 0.2s;
+            animation: dansEt 2s infinite ease-in-out;
+            display: inline-block;
+        }
+
+        #hero:active {
+            transform: else scale(0.9);
+        }
+
+        @keyframes dansEt {
+            0% { transform: translateY(0) rotate(0deg); }
+            25% { transform: translateY(-20px) rotate(-10deg); }
+            50% { transform: translateY(0) rotate(0deg); }
+            75% { transform: translateY(-20px) rotate(10deg); }
+            100% { transform: translateY(0) rotate(0deg); }
+        }
+
+        /* TABAK (Başlangıçta gizli) */
+        #plate-container {
+            margin-top: 50px;
+            width: 300px;
+            height: 100px;
+            background: white;
+            border-radius: 50%;
+            border: 8px solid #ddd;
+            display: flex; /* İçine muz dilimleri gelecek */
+            justify-content: center;
+            align-items: center;
+            gap: 10px;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.2);
+            
+            /* Gizli başlangıç özellikleri */
+            opacity: 0; 
+            transform: scale(0.5);
+            transition: all 0.5s ease-out;
+        }
+
+        /* F'ye basılınca tabağı gösterecek sınıf */
+        .plate-visible {
+            opacity: 1 !important;
+            transform: scale(1)!important;
+        }
+        
+        .slice {
+            font-size: 50px;
+            animation: dusenMuz 0.5s ease;
+        }
+
+        @keyframes dusenMuz {
+            from { transform: translateY(-100px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+   
+        .komutlar {
+            position: fixed;
+            bottom: 10px;
+            color: white;
+            background: rgba(0,0,0,0.3);
+            padding: 10px;
+            border-radius: 10px;
+            font-size: 14px;
+        }
+        span.vurgu { font-weight: bold; color: gold;}
+    </style>
+</head>
+<body>
+
+    <!-- Süs Ögeleri (Kar Kapları) -->
+    <div class="snow-top"></div>
+    <div class="snow-corner-left"></div>
+    <div class="snow-corner-right"></div>
+
+    <!-- Oyun/Merkez Alan -->
+    <div id="game-area">
+        <!-- Kahramanımınız (Başlangıçta Kardam Adam) -->
+        <div id="hero" onclick="etkilesimYap()">☃️</div>   
+
+        <!-- Tabak yapısı -->
+        <div id="plate-container">
+            <!-- Muzu doğrayınca dilimler buraya gelecek -->
+        </div>
+    </div>
+
+    <div class="komutlar">
+        <p>1. Kar Adama <span class="vurgu" id="count-gui">3</span> kere vur (Dönüştür).</br>
+        2. Tabağı çağırmadan kesemezsin! (<span class="vurgu">F</span> ile Çağır)</br>
+        3. Konfor ister misin? (<span class="vurgu">C</span> Konfetisi)</p>
+    </div>
+
+    <!-- MANTIK BÖLÜMÜ / JAVASCRIPT -->
+    <script>
+        // OYUN TERİMLERİ (Variables)
+        let snowManClickCount = 0;           // Tıklama sayacı
+        const neededClicks = 3;              // Hedef tıklama
+        let currentState = 'snowman';        // Şuan ne? 'snowman' | 'banana' | 'chopped'
+        let isPlateVisible = false;      
+        
+        // Elementler
+        const hero = document.getElementById('hero');
+        const plate = document.getElementById('plate-container');
+        const counterGui = document.getElementById('count-gui');
+
+        // ==== 1. ETKİLE ile ADAMLARI DEĞİŞTİR ====
+        function etkilesimYap() {
+            
+            // --> EĞER KAR ADAM İSE (Tiklama Logic)
+            if (currentState === 'snowman') {
+                snowManClickCount++;
+               
+                // Efekt: Her tiklamada biraz büyüsün ufalasin
+                hero.style.transform = `scale(${1 + snowManClickCount * 0.1})`;
+                elementSalla(hero); // Sallama efekti yap
+
+                const kalan = neededClicks - snowManClickCount;
+                if(kalan > 0) counterGui.innerText = kalan;
+
+                // 3 olduktan sonra dönüşüm
+                if (snowManClickCount >= neededClicks) {
+                   karAdamiMuzaDonustur();
+                }
+            }
+            
+            // --> EĞER MUZ OLMUŞSA (Kesme Mantigi)
+            else if (currentState === 'banana') {
+                
+                // KOŞUL: Tabağı henüz çağırmışıysan HATA VER.
+                if (isPlateVisible === false) {
+                    alert("HEY! Ortalık kirlenmesin.. Tabağı unuttun koçum! 'F' tuşunda ara.");
+                    yerindenOynat(hero); // 'Titreyip Hata efektine' benzer uyarı
+                } 
+                else {
+                    // TABAK ORTADA İSE -> KESİM YAPILIYOR
+                    muzuDogra();
+                }
+            }
+        }
+
+        // Muz Dönüştürmme Fonksiyonu
+        function karAdamiMuzaDonustur() {
+            // Animasyon sıfırlansin
+            hero.style.animation = 'none';
+            hero.voidSkip = hero.offsetWidth; // reflow trick
+            hero.style.animation = 'dansEt 0.5s infinite'; // muza sevinçten hizli dans ettirdim 
+            
+            hero.innerText = "🍌"; // EMOJI DEĞİŞİMİ
+            currentState = 'banana';
+            counterGui.innerText = "Yolla tabağı";
+            confetti({
+                particleCount: 50,
+                spread: 70,
+                origin: { y: 0.6 },
+                colors: ['#FFE135', '#FFFFFF']
+            });
+        }
+
+        // Muzu doğrayıp tabağa atma
+        function muzuDogra() {
+            // Muzu ekrandan kaldır
+            hero.style.display = 'none';
+            currentState = 'chopped';
+            
+            // Sesi ve efekti temsilen konfeti patlat ama 'sarı renkli'
+            confetti({ particleCount: 30, colors:['#ffd700'],  origin: { y: 0.8 } });
+
+            // Tabağa dilimleri ekle (3-4 dilim görsel olarak)
+            plate.innerHTML = `<div class='slice'>🍌</div><div style='font-size:30px'>🥣</div><div class='slice'>🍌</div>`;
+            
+            // Final mesajı
+            document.querySelector('.komutlar p').innerHTML = "<span class='vurgu'>KARIN DOYDU! AFFİYET OLSUN PASAM! Sayfayı yenile.</span>";
+        }
+
+
+        // ==== 2. KLAVYE TUŞ DİNLEYİCİSİ ====
+        document.addEventListener('keyup', inputIslemi);
+
+        function inputIslemiHelper(tuş) {
+           // Kod karmaşıkligini önlemek için direkt `inputIslemi` ile bağlandım aşağıda
+        }
+
+        function inputIslemi(event) {
+            
+            // Eğer "F" tuşu ise ve muz modundaysak ama tam dogranmamışsa
+            if ((event.key === 'F' || event.key === 'f')) {
+                // Tabak gelsin
+                isPlateVisible = true;
+                plate.classList.add('plate-visible');
+            }
+
+            // "C" Tuşu Kontfeti
+            if (event.key === 'C' || event.key === 'c') {
+                patlatKonfeti();
+            }
+        
+        }
+
+        // ==== TOOLBOX (Yardımcı Fonksiyonlar) ====
+
+        function patlatKonfeti() {
+            confetti({
+                particleCount: 100,
+                spread: 160,
+                origin: { y: 0.6 } // Konfetinin çıkış merkezi (Y ekseniu 0.6 = hafif asağıda)
+            });
+        }
+
+        // Obje titretryen kücül trick
+        function elementSalla(el) {
+            el.animate([
+                { transform: 'translateX(-5px)' }, // sağ
+                { transform: 'translateX(5px)' }   // sol
+            ], {
+                duration: 100,
+                iterations: 3
+            });
+        }
+        function yerindenOynat(el) { // hata efekti gbi
+           el.animate([
+               {color: "red" , transform: "rotate(10deg)"},
+               {color: "black", transform: "rotate(-10deg)"}, 
+               {color: "black", transform: "rotate(0)" }
+           ], 300)
+        }
+
+    </script>
+</body>
+</html>
